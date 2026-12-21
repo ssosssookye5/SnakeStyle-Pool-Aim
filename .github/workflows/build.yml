@@ -1,0 +1,214 @@
+
+name: Build SnakeStyle Pool Aim Assist
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/snakestyle/poolaim app/src/main/res/values
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'SnakeStylePoolAim'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.6.1' apply false
+              id 'org.jetbrains.kotlin.android' version '2.0.20' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.snakestyle.poolaim'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.snakestyle.poolaim'
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 1
+                  versionName '0.1.0'
+              }
+          }
+          EOF
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+            <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+              <item name="android:fontFamily">sans</item>
+              <item name="android:colorAccent">#00D7FF</item>
+              <item name="android:statusBarColor">#10131A</item>
+              <item name="android:navigationBarColor">#10131A</item>
+              <item name="android:windowLightStatusBar">false</item>
+            </style>
+          </resources>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+            <application android:theme="@style/AppTheme" android:label="SnakeStyle Pool Aim" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/snakestyle/poolaim/MainActivity.kt <<'EOF'
+          package com.snakestyle.poolaim
+          import android.app.*
+          import android.content.*
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.*
+          import android.provider.Settings
+          import android.graphics.Color
+          import android.widget.*
+          class MainActivity : Activity() {
+            private val requestCode = 4102
+            private lateinit var manager: MediaProjectionManager
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState)
+              manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+              val root = LinearLayout(this).apply {
+                orientation = 1
+                setPadding(28,36,28,24)
+                setBackgroundColor(Color.rgb(16,19,26))
+              }
+              fun text(s:String, size:Float) = TextView(this).apply {
+                text=s; textSize=size; setTextColor(Color.WHITE); setPadding(0,12,0,12)
+              }
+              root.addView(text("SNAKESTYLE POOL AIM",24f))
+              root.addView(text("Automatic screen analysis prototype",16f))
+              root.addView(text("This prototype requests screen capture and overlay permissions. Automatic ball recognition and advanced trajectory prediction are not implemented in this build.",14f))
+              root.addView(Button(this).apply {
+                text="1 · Allow overlay"
+                setOnClickListener {
+                  if (!Settings.canDrawOverlays(this@MainActivity))
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+              })
+              root.addView(Button(this).apply {
+                text="2 · Start screen capture"
+                setOnClickListener {
+                  if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    Toast.makeText(this@MainActivity,"Allow overlay first",Toast.LENGTH_LONG).show()
+                  } else startActivityForResult(manager.createScreenCaptureIntent(),requestCode)
+                }
+              })
+              setContentView(ScrollView(this).apply { addView(root) })
+            }
+            @Deprecated("Deprecated")
+            override fun onActivityResult(r:Int, result:Int, data:Intent?) {
+              super.onActivityResult(r,result,data)
+              if(r==requestCode && result==RESULT_OK && data!=null) {
+                val i=Intent(this,CaptureService::class.java)
+                  .putExtra("resultCode",result).putExtra("data",data)
+                if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i)
+              }
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/snakestyle/poolaim/CaptureService.kt <<'EOF'
+          package com.snakestyle.poolaim
+          import android.app.*
+          import android.content.*
+          import android.graphics.*
+          import android.hardware.display.*
+          import android.media.*
+          import android.media.projection.*
+          import android.os.*
+          import android.view.*
+          class CaptureService : Service() {
+            private var projection:MediaProjection?=null
+            private var reader:ImageReader?=null
+            private var display:VirtualDisplay?=null
+            private var window:WindowManager?=null
+            private var overlay:AimOverlay?=null
+            override fun onBind(i:Intent?)=null
+            override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int {
+              val channel="poolaim_capture"
+              if(Build.VERSION.SDK_INT>=26) {
+                val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                nm.createNotificationChannel(NotificationChannel(channel,"Pool Aim Capture",NotificationManager.IMPORTANCE_LOW))
+              }
+              val notification=if(Build.VERSION.SDK_INT>=26)
+                Notification.Builder(this,channel).setContentTitle("Pool Aim screen capture").setContentText("Screen capture active").setSmallIcon(android.R.drawable.ic_menu_view).build()
+              else Notification.Builder(this).setContentTitle("Pool Aim capture").setSmallIcon(android.R.drawable.ic_menu_view).build()
+              startForeground(7,notification)
+              @Suppress("DEPRECATION")
+              val data=i?.getParcelableExtra<Intent>("data")
+              val code=i?.getIntExtra("resultCode",0) ?: 0
+              if(data!=null) startCapture(code,data)
+              return START_NOT_STICKY
+            }
+            private fun startCapture(code:Int,data:Intent) {
+              val dm=resources.displayMetrics
+              reader=ImageReader.newInstance(dm.widthPixels,dm.heightPixels,PixelFormat.RGBA_8888,2)
+              val mgr=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+              projection=mgr.getMediaProjection(code,data)
+              display=projection?.createVirtualDisplay("PoolAimCapture",dm.widthPixels,dm.heightPixels,dm.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader?.surface,null,null)
+              window=getSystemService(WINDOW_SERVICE) as WindowManager
+              overlay=AimOverlay(this)
+              val type=if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+              val params=WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT)
+              try { window?.addView(overlay,params) } catch(_:Exception) {}
+              reader?.setOnImageAvailableListener({ source -> source.acquireLatestImage()?.close() },Handler(Looper.getMainLooper()))
+            }
+            override fun onDestroy() {
+              try { display?.release(); reader?.close(); projection?.stop(); overlay?.let{window?.removeView(it)} } catch(_:Exception) {}
+              super.onDestroy()
+            }
+          }
+          class AimOverlay(c:Context):View(c) {
+            private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.CYAN; strokeWidth=4f; style=Paint.Style.STROKE }
+            private val text=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.CYAN; textSize=34f }
+            override fun onDraw(canvas:Canvas) {
+              super.onDraw(canvas)
+              canvas.drawText("SCREEN CAPTURE ACTIVE · PROTOTYPE",30f,70f,text)
+            }
+          }
+          EOF
+
+      - name: Build APK
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: 8.7
+          arguments: assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnakeStyle-PoolAim-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
