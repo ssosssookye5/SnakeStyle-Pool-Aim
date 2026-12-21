@@ -28,12 +28,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android packages
-        shell: bash
+      - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Create Android project
         shell: bash
@@ -49,6 +46,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -56,14 +54,15 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = 'SnakeStylePoolAim'
           include ':app'
           EOF
 
           cat > build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.6.1' apply false
-              id 'org.jetbrains.kotlin.android' version '2.0.20' apply false
+              id 'com.android.application' version '8.7.2' apply false
+              id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
           }
           EOF
 
@@ -88,6 +87,15 @@ jobs:
                   targetSdk 35
                   versionCode 1
                   versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
               }
           }
           EOF
@@ -184,11 +192,11 @@ jobs:
                       text = "1 - Allow overlay"
                       setOnClickListener {
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
-                              val intent = Intent(
+                              val permissionIntent = Intent(
                                   Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                   Uri.parse("package:$packageName")
                               )
-                              startActivity(intent)
+                              startActivity(permissionIntent)
                           } else {
                               Toast.makeText(
                                   this@MainActivity,
@@ -218,7 +226,7 @@ jobs:
                   })
 
                   root.addView(TextView(this).apply {
-                      text = "Prototype only: automatic ball detection, obstacle analysis, bank shots and advanced trajectory prediction are not implemented yet."
+                      text = "Prototype only. Automatic ball detection, obstacle analysis, bank shots and advanced trajectory prediction are not implemented yet."
                       textSize = 14f
                       setTextColor(Color.LTGRAY)
                   })
@@ -329,7 +337,7 @@ jobs:
 
                   try {
                       startCapture(resultCode, data)
-                  } catch (e: Exception) {
+                  } catch (_: Exception) {
                       stopSelf()
                   }
 
@@ -405,8 +413,7 @@ jobs:
 
                   reader?.setOnImageAvailableListener(
                       { source ->
-                          val image = source.acquireLatestImage()
-                          image?.close()
+                          source.acquireLatestImage()?.close()
                       },
                       Handler(Looper.getMainLooper())
                   )
@@ -449,7 +456,7 @@ jobs:
       - name: Build APK
         uses: gradle/gradle-build-action@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
           arguments: --no-daemon assembleDebug
 
       - name: Upload APK
