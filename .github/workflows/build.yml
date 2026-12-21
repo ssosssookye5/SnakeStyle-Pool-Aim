@@ -1,467 +1,917 @@
-
-name: Build SnakeStyle Pool Aim Assist
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/build.yml'
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Create Android project
-        shell: bash
-        run: |
-          mkdir -p app/src/main/java/com/snakestyle/poolaim
-          mkdir -p app/src/main/res/values
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = 'SnakeStylePoolAim'
-          include ':app'
-          EOF
-
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.7.2' apply false
-              id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
-          }
-
-          android {
-              namespace 'com.snakestyle.poolaim'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId 'com.snakestyle.poolaim'
-                  minSdk 26
-                  targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-          }
-          EOF
-
-          cat > app/src/main/res/values/styles.xml <<'EOF'
-          <resources>
-              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-                  <item name="android:fontFamily">sans</item>
-                  <item name="android:colorAccent">#00D7FF</item>
-                  <item name="android:statusBarColor">#10131A</item>
-                  <item name="android:navigationBarColor">#10131A</item>
-                  <item name="android:windowLightStatusBar">false</item>
-              </style>
-          </resources>
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-
-              <application
-                  android:theme="@style/AppTheme"
-                  android:label="SnakeStyle Pool Aim"
-                  android:allowBackup="false">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".CaptureService"
-                      android:exported="false"
-                      android:foregroundServiceType="mediaProjection" />
-
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/snakestyle/poolaim/MainActivity.kt <<'EOF'
-          package com.snakestyle.poolaim
-
-          import android.app.Activity
-          import android.content.Intent
-          import android.graphics.Color
-          import android.media.projection.MediaProjectionManager
-          import android.net.Uri
-          import android.os.Build
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.ScrollView
-          import android.widget.TextView
-          import android.widget.Toast
-
-          class MainActivity : Activity() {
-
-              private val requestCode = 4102
-              private lateinit var projectionManager: MediaProjectionManager
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-
-                  projectionManager =
-                      getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(28, 36, 28, 24)
-                      setBackgroundColor(Color.rgb(16, 19, 26))
-                  }
-
-                  root.addView(TextView(this).apply {
-                      text = "SNAKESTYLE POOL AIM"
-                      textSize = 24f
-                      setTextColor(Color.WHITE)
-                  })
-
-                  root.addView(TextView(this).apply {
-                      text = "Screen capture and floating overlay prototype"
-                      textSize = 16f
-                      setTextColor(Color.LTGRAY)
-                  })
-
-                  root.addView(Button(this).apply {
-                      text = "1 - Allow overlay"
-                      setOnClickListener {
-                          if (!Settings.canDrawOverlays(this@MainActivity)) {
-                              val permissionIntent = Intent(
-                                  Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                  Uri.parse("package:$packageName")
-                              )
-                              startActivity(permissionIntent)
-                          } else {
-                              Toast.makeText(
-                                  this@MainActivity,
-                                  "Overlay permission already allowed",
-                                  Toast.LENGTH_SHORT
-                              ).show()
-                          }
-                      }
-                  })
-
-                  root.addView(Button(this).apply {
-                      text = "2 - Start screen capture"
-                      setOnClickListener {
-                          if (!Settings.canDrawOverlays(this@MainActivity)) {
-                              Toast.makeText(
-                                  this@MainActivity,
-                                  "Allow overlay permission first",
-                                  Toast.LENGTH_LONG
-                              ).show()
-                          } else {
-                              startActivityForResult(
-                                  projectionManager.createScreenCaptureIntent(),
-                                  requestCode
-                              )
-                          }
-                      }
-                  })
-
-                  root.addView(TextView(this).apply {
-                      text = "Prototype only. Automatic ball detection, obstacle analysis, bank shots and advanced trajectory prediction are not implemented yet."
-                      textSize = 14f
-                      setTextColor(Color.LTGRAY)
-                  })
-
-                  setContentView(ScrollView(this).apply {
-                      addView(root)
-                  })
-              }
-
-              @Deprecated("Deprecated")
-              override fun onActivityResult(
-                  request: Int,
-                  result: Int,
-                  data: Intent?
-              ) {
-                  super.onActivityResult(request, result, data)
-
-                  if (request == requestCode && result == RESULT_OK && data != null) {
-                      val serviceIntent = Intent(this, CaptureService::class.java)
-                          .putExtra("resultCode", result)
-                          .putExtra("data", data)
-
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          startForegroundService(serviceIntent)
-                      } else {
-                          startService(serviceIntent)
-                      }
-                  }
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/snakestyle/poolaim/CaptureService.kt <<'EOF'
-          package com.snakestyle.poolaim
-
-          import android.app.Notification
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.Service
-          import android.content.Intent
-          import android.content.pm.ServiceInfo
-          import android.graphics.Canvas
-          import android.graphics.Color
-          import android.graphics.Paint
-          import android.graphics.PixelFormat
-          import android.hardware.display.DisplayManager
-          import android.hardware.display.VirtualDisplay
-          import android.media.ImageReader
-          import android.media.projection.MediaProjection
-          import android.media.projection.MediaProjectionManager
-          import android.os.Build
-          import android.os.Handler
-          import android.os.IBinder
-          import android.os.Looper
-          import android.view.View
-          import android.view.WindowManager
-
-          class CaptureService : Service() {
-
-              private var projection: MediaProjection? = null
-              private var reader: ImageReader? = null
-              private var display: VirtualDisplay? = null
-              private var windowManager: WindowManager? = null
-              private var overlay: AimOverlay? = null
-
-              override fun onBind(intent: Intent?): IBinder? = null
-
-              override fun onStartCommand(
-                  intent: Intent?,
-                  flags: Int,
-                  startId: Int
-              ): Int {
-
-                  createNotificationChannel()
-
-                  val notification = if (Build.VERSION.SDK_INT >= 26) {
-                      Notification.Builder(this, "poolaim_capture")
-                          .setContentTitle("Pool Aim Capture")
-                          .setContentText("Screen capture is active")
-                          .setSmallIcon(android.R.drawable.ic_menu_view)
-                          .build()
-                  } else {
-                      @Suppress("DEPRECATION")
-                      Notification.Builder(this)
-                          .setContentTitle("Pool Aim Capture")
-                          .setSmallIcon(android.R.drawable.ic_menu_view)
-                          .build()
-                  }
-
-                  if (Build.VERSION.SDK_INT >= 29) {
-                      startForeground(
-                          7,
-                          notification,
-                          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                      )
-                  } else {
-                      startForeground(7, notification)
-                  }
-
-                  @Suppress("DEPRECATION")
-                  val data = intent?.getParcelableExtra<Intent>("data")
-                  val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
-
-                  if (data == null) {
-                      stopSelf()
-                      return START_NOT_STICKY
-                  }
-
-                  try {
-                      startCapture(resultCode, data)
-                  } catch (_: Exception) {
-                      stopSelf()
-                  }
-
-                  return START_NOT_STICKY
-              }
-
-              private fun createNotificationChannel() {
-                  if (Build.VERSION.SDK_INT >= 26) {
-                      val manager =
-                          getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-
-                      manager.createNotificationChannel(
-                          NotificationChannel(
-                              "poolaim_capture",
-                              "Pool Aim Capture",
-                              NotificationManager.IMPORTANCE_LOW
-                          )
-                      )
-                  }
-              }
-
-              private fun startCapture(resultCode: Int, data: Intent) {
-                  val metrics = resources.displayMetrics
-
-                  val manager =
-                      getSystemService(MEDIA_PROJECTION_SERVICE)
-                          as MediaProjectionManager
-
-                  projection = manager.getMediaProjection(resultCode, data)
-
-                  reader = ImageReader.newInstance(
-                      metrics.widthPixels,
-                      metrics.heightPixels,
-                      PixelFormat.RGBA_8888,
-                      2
-                  )
-
-                  display = projection?.createVirtualDisplay(
-                      "PoolAimCapture",
-                      metrics.widthPixels,
-                      metrics.heightPixels,
-                      metrics.densityDpi,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                      reader?.surface,
-                      null,
-                      Handler(Looper.getMainLooper())
-                  )
-
-                  windowManager =
-                      getSystemService(WINDOW_SERVICE) as WindowManager
-
-                  overlay = AimOverlay(this)
-
-                  val windowType =
-                      if (Build.VERSION.SDK_INT >= 26) {
-                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                      } else {
-                          @Suppress("DEPRECATION")
-                          WindowManager.LayoutParams.TYPE_PHONE
-                      }
-
-                  val params = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      windowType,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                      PixelFormat.TRANSLUCENT
-                  )
-
-                  windowManager?.addView(overlay, params)
-
-                  reader?.setOnImageAvailableListener(
-                      { source ->
-                          source.acquireLatestImage()?.close()
-                      },
-                      Handler(Looper.getMainLooper())
-                  )
-              }
-
-              override fun onDestroy() {
-                  try {
-                      reader?.setOnImageAvailableListener(null, null)
-                      display?.release()
-                      reader?.close()
-                      projection?.stop()
-                      overlay?.let { windowManager?.removeView(it) }
-                  } catch (_: Exception) {
-                  }
-
-                  super.onDestroy()
-              }
-          }
-
-          class AimOverlay(context: android.content.Context) : View(context) {
-
-              private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  color = Color.CYAN
-                  textSize = 30f
-                  style = Paint.Style.FILL
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  super.onDraw(canvas)
-                  canvas.drawText(
-                      "SCREEN CAPTURE ACTIVE - PROTOTYPE",
-                      24f,
-                      60f,
-                      paint
-                  )
-              }
-          }
-          EOF
-
-      - name: Build APK
-        uses: gradle/gradle-build-action@v3
-        with:
-          gradle-version: '8.9'
-          arguments: --no-daemon assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SnakeStyle-PoolAim-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+package com.example.poolaimassist
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+// ====================== BallDetector.kt ======================
+/**
+ * Lightweight, dependency-free ball detector.
+ *
+ * Strategy (works reasonably well for the flat, evenly-lit look of a pool table screenshot,
+ * without needing OpenCV / TensorFlow / any native CV library):
+ *
+ *  1. Downsample the captured frame to a coarse grid (keeps this fast enough to run several
+ *     times per second in pure Kotlin on the CPU).
+ *  2. Estimate the "table color" as the most common color among the sampled grid cells
+ *     (the felt dominates the frame).
+ *  3. Mark every grid cell whose color differs enough from the table color as "foreground".
+ *  4. Group foreground cells into blobs with a flood fill (4-connected).
+ *  5. Keep blobs whose bounding box is roughly square and within a plausible ball-size range
+ *     -> those are candidate balls. Their average color classifies cue ball (near-white) vs
+ *     object balls.
+ *
+ * This is intentionally simple and tunable (see the constants below) rather than a full
+ * production CV pipeline -- swap this class out for an OpenCV/ML-based implementation later
+ * if you want more robust detection across different table skins.
+ */
+class BallDetector(
+    private val gridStep: Int = 6,              // sample every Nth pixel (perf knob)
+    private val colorDiffThreshold: Int = 42,    // how different from table color = "foreground"
+    private val minBlobDiameterPx: Int = 10,     // ignore tiny noise blobs
+    private val maxBlobDiameterFraction: Float = 0.12f // ignore blobs bigger than X% of frame width (not a ball)
+) {
+
+    fun detectBalls(bitmap: Bitmap): List<Ball> {
+        val w = bitmap.width
+        val h = bitmap.height
+        val cols = w / gridStep
+        val rows = h / gridStep
+        if (cols < 4 || rows < 4) return emptyList()
+
+        // Sample a coarse grid of colors once.
+        val grid = IntArray(cols * rows)
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                grid[r * cols + c] = bitmap.getPixel(c * gridStep, r * gridStep)
+            }
+        }
+
+        val tableColor = estimateDominantColor(grid)
+
+        val visited = BooleanArray(cols * rows)
+        val balls = mutableListOf<Ball>()
+        val maxBlobDiameterPx = w * maxBlobDiameterFraction
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val idx = r * cols + c
+                if (visited[idx]) continue
+                val color = grid[idx]
+                if (!isForeground(color, tableColor)) {
+                    visited[idx] = true
+                    continue
+                }
+                // Flood fill this blob.
+                val stack = ArrayDeque<Int>()
+                stack.addLast(idx)
+                visited[idx] = true
+                var minC = c; var maxC = c; var minR = r; var maxR = r
+                var sumR = 0L; var sumG = 0L; var sumB = 0L; var count = 0L
+
+                while (stack.isNotEmpty()) {
+                    val cur = stack.removeLast()
+                    val cr = cur / cols
+                    val cc = cur % cols
+                    val curColor = grid[cur]
+                    sumR += (curColor shr 16) and 0xFF
+                    sumG += (curColor shr 8) and 0xFF
+                    sumB += curColor and 0xFF
+                    count++
+                    minC = min(minC, cc); maxC = max(maxC, cc)
+                    minR = min(minR, cr); maxR = max(maxR, cr)
+
+                    val neighbors = intArrayOf(cur - 1, cur + 1, cur - cols, cur + cols)
+                    for (n in neighbors) {
+                        if (n < 0 || n >= grid.size) continue
+                        // avoid wrap-around on row boundaries
+                        val nr = n / cols
+                        if (abs(nr - cr) > 1) continue
+                        if (visited[n]) continue
+                        if (isForeground(grid[n], tableColor)) {
+                            visited[n] = true
+                            stack.addLast(n)
+                        } else {
+                            visited[n] = true
+                        }
+                    }
+                }
+
+                val blobWpx = (maxC - minC + 1) * gridStep
+                val blobHpx = (maxR - minR + 1) * gridStep
+                val diameter = max(blobWpx, blobHpx).toFloat()
+                val aspect = blobWpx.toFloat() / blobHpx.toFloat()
+
+                val looksRound = aspect in 0.6f..1.6f
+                val plausibleSize = diameter in minBlobDiameterPx.toFloat()..maxBlobDiameterPx
+
+                if (looksRound && plausibleSize && count > 0) {
+                    val avgR = (sumR / count).toInt()
+                    val avgG = (sumG / count).toInt()
+                    val avgB = (sumB / count).toInt()
+                    val centerX = (minC + maxC) / 2f * gridStep + gridStep / 2f
+                    val centerY = (minR + maxR) / 2f * gridStep + gridStep / 2f
+                    val isCue = isNearWhite(avgR, avgG, avgB)
+                    balls.add(Ball(Pt(centerX, centerY), diameter / 2f, isCue))
+                }
+            }
+        }
+
+        return balls
+    }
+
+    private fun isForeground(color: Int, tableColor: Int): Boolean {
+        val dr = ((color shr 16) and 0xFF) - ((tableColor shr 16) and 0xFF)
+        val dg = ((color shr 8) and 0xFF) - ((tableColor shr 8) and 0xFF)
+        val db = (color and 0xFF) - (tableColor and 0xFF)
+        val dist = sqrt((dr * dr + dg * dg + db * db).toDouble())
+        return dist > colorDiffThreshold
+    }
+
+    private fun isNearWhite(r: Int, g: Int, b: Int): Boolean {
+        return r > 190 && g > 190 && b > 190
+    }
+
+    /** Most common color in the sampled grid, bucketed to reduce noise from anti-aliasing/lighting. */
+    private fun estimateDominantColor(grid: IntArray): Int {
+        val buckets = HashMap<Int, Int>()
+        val bucketSize = 16
+        for (color in grid) {
+            val r = ((color shr 16) and 0xFF) / bucketSize * bucketSize
+            val g = ((color shr 8) and 0xFF) / bucketSize * bucketSize
+            val b = (color and 0xFF) / bucketSize * bucketSize
+            val key = (r shl 16) or (g shl 8) or b
+            buckets[key] = (buckets[key] ?: 0) + 1
+        }
+        return buckets.maxByOrNull { it.value }?.key ?: 0x228B22 // fallback: felt green
+    }
+}
+
+// ====================== CalibrationOverlay.kt ======================
+/**
+ * A touchable, full-screen, semi-transparent overlay used ONLY during calibration.
+ * Drawn on top of the live game (which stays fully visible underneath) so the user can
+ * tap each pocket exactly where it appears on their table skin.
+ *
+ * This view is added/removed from the WindowManager by OverlayService; it is NOT part of
+ * the always-on guide overlay (which is non-touchable so it never blocks game input).
+ */
+class CalibrationOverlay(
+    context: Context,
+    private val onComplete: (List<Pt>) -> Unit
+) : View(context) {
+
+    private val labels = listOf(
+        "1/6: Tap TOP-LEFT pocket",
+        "2/6: Tap TOP-MIDDLE pocket",
+        "3/6: Tap TOP-RIGHT pocket",
+        "4/6: Tap BOTTOM-RIGHT pocket",
+        "5/6: Tap BOTTOM-MIDDLE pocket",
+        "6/6: Tap BOTTOM-LEFT pocket"
+    )
+    private val tapped = mutableListOf<Pt>()
+
+    private val dimPaint = Paint().apply { color = Color.argb(60, 0, 0, 0) }
+    private val markerPaint = Paint().apply {
+        color = Color.CYAN
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+    private val textPaint = Paint().apply {
+        color = Color.WHITE
+        textSize = 42f
+        isAntiAlias = true
+    }
+    private val textBgPaint = Paint().apply { color = Color.argb(180, 0, 0, 0) }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+
+        for (p in tapped) {
+            canvas.drawCircle(p.x, p.y, 16f, markerPaint)
+        }
+
+        val label = if (tapped.size < labels.size) labels[tapped.size] else "Saved!"
+        canvas.drawRect(24f, 60f, 24f + textPaint.measureText(label) + 32f, 60f + 70f, textBgPaint)
+        canvas.drawText(label, 40f, 110f, textPaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_DOWN) {
+            if (tapped.size < labels.size) {
+                tapped.add(Pt(event.rawX, event.rawY))
+                invalidate()
+                if (tapped.size == labels.size) {
+                    postDelayed({ onComplete(tapped.toList()) }, 300)
+                }
+            }
+        }
+        return true
+    }
+}
+
+// ====================== CalibrationStore.kt ======================
+/**
+ * Persists the 6 pocket positions (tapped once by the user during calibration) in
+ * screen-pixel coordinates. Re-calibrate any time the game window/table layout changes.
+ */
+object CalibrationStore {
+    private const val PREFS = "pool_aim_assist_calibration"
+    private const val KEY_POCKETS = "pockets"
+
+    fun savePockets(context: Context, pockets: List<Pt>) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val serialized = pockets.joinToString(";") { "${it.x},${it.y}" }
+        prefs.edit().putString(KEY_POCKETS, serialized).apply()
+    }
+
+    fun loadPockets(context: Context): List<Pt> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_POCKETS, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";").mapNotNull { entry ->
+            val parts = entry.split(",")
+            if (parts.size != 2) return@mapNotNull null
+            val x = parts[0].toFloatOrNull() ?: return@mapNotNull null
+            val y = parts[1].toFloatOrNull() ?: return@mapNotNull null
+            Pt(x, y)
+        }
+    }
+
+    fun hasCalibration(context: Context): Boolean = loadPockets(context).size == 6
+}
+
+// ====================== CaptureEngine.kt ======================
+/**
+ * Wraps MediaProjection + ImageReader to periodically grab a Bitmap of the screen.
+ * Runs on its own background thread; capture is polled at [intervalMs] rather than
+ * continuously, which is enough for a guideline overlay and much easier on battery/CPU
+ * than processing every frame.
+ */
+class CaptureEngine(
+    private val context: Context,
+    private val mediaProjection: MediaProjection,
+    private val intervalMs: Long = 200L, // ~5 fps
+    private val onFrame: (Bitmap) -> Unit
+) {
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private val thread = HandlerThread("CaptureEngineThread").apply { start() }
+    private val handler = Handler(thread.looper)
+    private var running = false
+
+    private val width: Int
+    private val height: Int
+    private val density: Int
+
+    init {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        width = metrics.widthPixels
+        height = metrics.heightPixels
+        density = metrics.densityDpi
+    }
+
+    fun start() {
+        if (running) return
+        running = true
+
+        imageReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 2)
+        virtualDisplay = mediaProjection.createVirtualDisplay(
+            "PoolAimAssistCapture",
+            width, height, density,
+            android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface,
+            null, handler
+        )
+
+        scheduleNextGrab()
+    }
+
+    private fun scheduleNextGrab() {
+        if (!running) return
+        handler.postDelayed({
+            grabFrame()
+            scheduleNextGrab()
+        }, intervalMs)
+    }
+
+    private fun grabFrame() {
+        val reader = imageReader ?: return
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (e: Exception) {
+            null
+        } ?: return
+
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * width
+
+            val bitmap = Bitmap.createBitmap(
+                width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888
+            )
+            bitmap.copyPixelsFromBuffer(buffer)
+            val cropped = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+            onFrame(cropped)
+        } catch (e: Exception) {
+            // Swallow transient capture errors (e.g. during rotation) - next frame will retry.
+        } finally {
+            image.close()
+        }
+    }
+
+    fun stop() {
+        running = false
+        handler.removeCallbacksAndMessages(null)
+        virtualDisplay?.release()
+        imageReader?.close()
+        thread.quitSafely()
+    }
+}
+
+// ====================== ControlPanelView.kt ======================
+/**
+ * Small, draggable floating control bar (Recalibrate / Stop) that sits on top of the game
+ * alongside the guide lines. This is the only always-touchable piece of UI; the guide
+ * overlay itself stays FLAG_NOT_TOUCHABLE so it never blocks game input.
+ */
+class ControlPanelView(
+    context: Context,
+    private val windowManager: WindowManager,
+    private val layoutParams: WindowManager.LayoutParams,
+    private val onCalibrate: () -> Unit,
+    private val onStop: () -> Unit
+) : LinearLayout(context) {
+
+    private var downX = 0f
+    private var downY = 0f
+    private var startWx = 0
+    private var startWy = 0
+    private var isDrag = false
+
+    init {
+        orientation = HORIZONTAL
+        setBackgroundColor(Color.argb(200, 20, 20, 20))
+        setPadding(16, 12, 16, 12)
+
+        val calibrateBtn = Button(context).apply {
+            text = "Calibrate"
+            setOnClickListener { onCalibrate() }
+        }
+        val stopBtn = Button(context).apply {
+            text = "Stop"
+            setOnClickListener { onStop() }
+        }
+        addView(calibrateBtn)
+        addView(stopBtn)
+
+        setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startWx = layoutParams.x
+                    startWy = layoutParams.y
+                    isDrag = false
+                    false // let the click also propagate to the buttons
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (abs(dx) > 12 || abs(dy) > 12) {
+                        isDrag = true
+                        layoutParams.x = startWx + dx.toInt()
+                        layoutParams.y = startWy + dy.toInt()
+                        windowManager.updateViewLayout(this, layoutParams)
+                    }
+                    isDrag
+                }
+                else -> false
+            }
+        }
+    }
+}
+
+// ====================== MainActivity.kt ======================
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var statusText: TextView
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val intent = Intent(this, OverlayService::class.java).apply {
+                putExtra(OverlayService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(OverlayService.EXTRA_RESULT_DATA, result.data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            statusText.text = "Running. Open your pool game now — a control bar will float over it."
+        } else {
+            statusText.text = "Screen-capture permission was not granted."
+        }
+    }
+
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* no-op either way */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 120, 48, 48)
+        }
+
+        statusText = TextView(this).apply {
+            textSize = 16f
+            text = "1) Grant \"draw over other apps\"\n2) Tap Start and allow screen capture\n3) Switch to your pool game\n4) Use the floating bar to (re)calibrate the 6 pockets"
+        }
+        root.addView(statusText)
+
+        val overlayPermBtn = Button(this).apply {
+            text = "Grant overlay permission"
+            setOnClickListener { requestOverlayPermission() }
+        }
+        root.addView(overlayPermBtn)
+
+        val startBtn = Button(this).apply {
+            text = "Start Aim Assist"
+            setOnClickListener { startFlow() }
+        }
+        root.addView(startBtn)
+
+        val stopBtn = Button(this).apply {
+            text = "Stop Aim Assist"
+            setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)) }
+        }
+        root.addView(stopBtn)
+
+        setContentView(root)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } else {
+            statusText.text = "Overlay permission already granted."
+        }
+    }
+
+    private fun startFlow() {
+        if (!Settings.canDrawOverlays(this)) {
+            statusText.text = "Please grant the overlay permission first."
+            return
+        }
+        val projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+    }
+}
+
+// ====================== Models.kt ======================
+/** Simple 2D point in screen-pixel space (same coordinate space as the capture and the overlay). */
+data class Pt(val x: Float, val y: Float) {
+    operator fun minus(o: Pt) = Pt(x - o.x, y - o.y)
+    operator fun plus(o: Pt) = Pt(x + o.x, y + o.y)
+    operator fun times(s: Float) = Pt(x * s, y * s)
+    fun length(): Float = kotlin.math.sqrt(x * x + y * y)
+    fun normalized(): Pt {
+        val l = length()
+        return if (l < 0.0001f) Pt(0f, 0f) else Pt(x / l, y / l)
+    }
+}
+
+/** A detected ball on the table. */
+data class Ball(
+    val center: Pt,
+    val radiusPx: Float,
+    val isCueBall: Boolean
+)
+
+/** One suggested shot: cue ball -> ghost-ball aim point -> object ball -> pocket. */
+data class ShotGuide(
+    val objectBall: Ball,
+    val pocket: Pt,
+    val ghostBallCenter: Pt,
+    val cutAngleDeg: Float
+)
+
+// ====================== OverlayService.kt ======================
+/**
+ * Foreground service that owns the MediaProjection session, runs the capture ->
+ * detect -> compute-guides -> draw loop, and hosts the overlay window.
+ *
+ * Started with the MediaProjection permission result Intent + resultCode from MainActivity.
+ */
+class OverlayService : Service() {
+
+    companion object {
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+        private const val CHANNEL_ID = "pool_aim_assist_channel"
+        private const val NOTIFICATION_ID = 1
+    }
+
+    private var mediaProjection: MediaProjection? = null
+    private var captureEngine: CaptureEngine? = null
+    private var overlayView: OverlayView? = null
+    private var controlPanel: ControlPanelView? = null
+    private var calibrationOverlay: CalibrationOverlay? = null
+    private var windowManager: WindowManager? = null
+    private val detector = BallDetector()
+    private var calibrating = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification())
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        val resultData: Intent? = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+
+        if (resultCode == -1 || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
+
+        // Required since Android 14: a callback must be registered before createVirtualDisplay()
+        // is called, or the system throws a SecurityException.
+        mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopSelf()
+            }
+        }, Handler(Looper.getMainLooper()))
+
+        addOverlayWindow()
+        addControlPanel()
+
+        if (!CalibrationStore.hasCalibration(this)) {
+            // First run: walk the user through tapping the 6 pockets before showing guides.
+            startCalibration()
+        }
+
+        mediaProjection?.let { projection ->
+            captureEngine = CaptureEngine(this, projection) { bitmap ->
+                processFrame(bitmap)
+            }
+            captureEngine?.start()
+        }
+
+        return START_STICKY
+    }
+
+    private fun processFrame(bitmap: android.graphics.Bitmap) {
+        if (calibrating) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        val balls = detector.detectBalls(bitmap)
+        val cue = balls.firstOrNull { it.isCueBall }
+        val objectBalls = balls.filterNot { it.isCueBall }
+        val pockets = CalibrationStore.loadPockets(this)
+
+        val guides = if (cue != null && pockets.isNotEmpty()) {
+            TrajectoryCalculator.computeShotGuides(cue, objectBalls, pockets)
+        } else emptyList()
+
+        overlayView?.setPockets(pockets)
+        overlayView?.update(cue, guides)
+
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+
+    private fun addOverlayWindow() {
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val view = OverlayView(this)
+        overlayView = view
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+
+        windowManager?.addView(view, params)
+    }
+
+    private fun addControlPanel() {
+        val wm = windowManager ?: return
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = 24
+        params.y = 120
+
+        val panel = ControlPanelView(
+            this, wm, params,
+            onCalibrate = { startCalibration() },
+            onStop = { stopSelf() }
+        )
+        controlPanel = panel
+        wm.addView(panel, params)
+    }
+
+    private fun startCalibration() {
+        if (calibrating) return
+        calibrating = true
+        val wm = windowManager ?: return
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+
+        val calib = CalibrationOverlay(this) { pockets ->
+            CalibrationStore.savePockets(this, pockets)
+            stopCalibration()
+        }
+        calibrationOverlay = calib
+        wm.addView(calib, params)
+    }
+
+    private fun stopCalibration() {
+        calibrating = false
+        calibrationOverlay?.let { windowManager?.removeView(it) }
+        calibrationOverlay = null
+        overlayView?.setPockets(CalibrationStore.loadPockets(this))
+    }
+
+    private fun buildNotification(): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, "Pool Aim Assist", NotificationManager.IMPORTANCE_LOW
+            )
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Pool Aim Assist is running")
+            .setContentText("Showing shot guides over the table")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        captureEngine?.stop()
+        overlayView?.let { runCatching { windowManager?.removeView(it) } }
+        controlPanel?.let { runCatching { windowManager?.removeView(it) } }
+        calibrationOverlay?.let { runCatching { windowManager?.removeView(it) } }
+        mediaProjection?.stop()
+    }
+}
+
+// ====================== OverlayView.kt ======================
+/**
+ * Transparent full-screen view drawn via WindowManager (TYPE_APPLICATION_OVERLAY) that
+ * renders the current shot guides on top of whatever app is in front (the pool game).
+ */
+class OverlayView(context: Context) : View(context) {
+
+    @Volatile
+    var cueBall: Ball? = null
+    @Volatile
+    var guides: List<ShotGuide> = emptyList()
+    @Volatile
+    var pocketPoints: List<Pt> = emptyList()
+
+    private val bestLinePaint = Paint().apply {
+        color = Color.YELLOW
+        strokeWidth = 6f
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+    }
+    private val altLinePaint = Paint().apply {
+        color = Color.argb(140, 255, 255, 255)
+        strokeWidth = 3f
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+    }
+    private val ghostBallPaint = Paint().apply {
+        color = Color.argb(180, 255, 255, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        isAntiAlias = true
+    }
+    private val bankPaint = Paint().apply {
+        color = Color.rgb(255, 145, 0)
+        strokeWidth = 4f
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private val pocketPaint = Paint().apply {
+        color = Color.argb(150, 0, 200, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        isAntiAlias = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+
+        for (p in pocketPoints) {
+            canvas.drawCircle(p.x, p.y, 22f, pocketPaint)
+        }
+
+        val cue = cueBall ?: return
+        if (guides.isEmpty()) return
+
+        // Faint lines for every feasible shot.
+        for (g in guides) {
+            canvas.drawLine(g.objectBall.center.x, g.objectBall.center.y, g.pocket.x, g.pocket.y, altLinePaint)
+        }
+
+        // Orange bank preview: a reflected guide toward the nearest cushion.
+        // This is a geometric preview only; cushion openings and collision physics are approximate.
+        val best = guides.first()
+        val dx = best.ghostBallCenter.x - cue.center.x
+        val dy = best.ghostBallCenter.y - cue.center.y
+        if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > 1f) {
+            val margin = 18f
+            val tX = when {
+                dx > 0f -> (width - margin - cue.center.x) / dx
+                dx < 0f -> (margin - cue.center.x) / dx
+                else -> Float.POSITIVE_INFINITY
+            }
+            val tY = when {
+                dy > 0f -> (height - margin - cue.center.y) / dy
+                dy < 0f -> (margin - cue.center.y) / dy
+                else -> Float.POSITIVE_INFINITY
+            }
+            val t = minOf(if (tX > 0f) tX else Float.POSITIVE_INFINITY,
+                          if (tY > 0f) tY else Float.POSITIVE_INFINITY)
+            if (t.isFinite() && t > 0f) {
+                val bounceX = cue.center.x + dx * t
+                val bounceY = cue.center.y + dy * t
+                val reflectedEnd = if (tX < tY) {
+                    Pt(bounceX - dx * 0.45f, bounceY + dy * 0.45f)
+                } else {
+                    Pt(bounceX + dx * 0.45f, bounceY - dy * 0.45f)
+                }
+                canvas.drawLine(cue.center.x, cue.center.y, bounceX, bounceY, bankPaint)
+                canvas.drawLine(bounceX, bounceY, reflectedEnd.x.coerceIn(margin, width - margin),
+                    reflectedEnd.y.coerceIn(margin, height - margin), bankPaint)
+            }
+        }
+        canvas.drawLine(cue.center.x, cue.center.y, best.ghostBallCenter.x, best.ghostBallCenter.y, bestLinePaint)
+        canvas.drawLine(best.objectBall.center.x, best.objectBall.center.y, best.pocket.x, best.pocket.y, bestLinePaint)
+        canvas.drawCircle(best.ghostBallCenter.x, best.ghostBallCenter.y, best.objectBall.radiusPx, ghostBallPaint)
+    }
+
+    fun update(cue: Ball?, newGuides: List<ShotGuide>) {
+        cueBall = cue
+        guides = newGuides
+        postInvalidate()
+    }
+
+    fun setPockets(newPockets: List<Pt>) {
+        pocketPoints = newPockets
+        postInvalidate()
+    }
+}
+
+// ====================== TrajectoryCalculator.kt ======================
+/**
+ * Classic "ghost ball" aiming geometry:
+ * to sink object ball B into pocket P, the cue ball must arrive at a point
+ * (the "ghost ball" position) that is exactly one ball-diameter away from B,
+ * along the line from P through B extended backwards.
+ *
+ * The cue ball is then aimed from its current position through that ghost-ball point.
+ * The shot is only physically sane if the cut angle between
+ * (cue -> ghost) and (ghost -> pocket, i.e. same direction as object ball travel)
+ * is less than ~90 degrees (you cannot "pull" a ball, only push it).
+ */
+object TrajectoryCalculator {
+
+    private const val MAX_CUT_ANGLE_DEG = 80f // beyond this the shot is not realistically makeable
+
+    fun computeShotGuides(cueBall: Ball, objectBalls: List<Ball>, pockets: List<Pt>): List<ShotGuide> {
+        if (pockets.isEmpty()) return emptyList()
+        val ballDiameter = cueBall.radiusPx * 2f
+
+        val guides = mutableListOf<ShotGuide>()
+        for (obj in objectBalls) {
+            for (pocket in pockets) {
+                val travelDir = (pocket - obj.center).normalized()
+                if (travelDir.length() < 0.01f) continue
+
+                // Ghost ball sits one diameter behind the object ball, opposite the pocket direction.
+                val ghost = obj.center - (travelDir * ballDiameter)
+
+                val cueToGhost = (ghost - cueBall.center).normalized()
+                val cutAngle = angleBetweenDeg(cueToGhost, travelDir)
+
+                if (cutAngle <= MAX_CUT_ANGLE_DEG) {
+                    guides.add(ShotGuide(obj, pocket, ghost, cutAngle))
+                }
+            }
+        }
+        // Easiest shots (smallest cut angle) first.
+        return guides.sortedBy { it.cutAngleDeg }
+    }
+
+    private fun angleBetweenDeg(a: Pt, b: Pt): Float {
+        val dot = (a.x * b.x + a.y * b.y).toDouble()
+        val clamped = min(1.0, max(-1.0, dot))
+        return (acos(clamped) * 180.0 / PI).toFloat()
+    }
+}
